@@ -4,6 +4,10 @@
 
 學生只需要撰寫自己的策略函數，控制探測船在無限生成、固定 random seed 的關卡中取得寶藏並返回基地。
 
+## Windows UI exe打包版，直接可玩
+<img width="1314" height="863" alt="image" src="https://github.com/user-attachments/assets/df78d2d7-3290-4367-baf2-9709e0731828" />
+release v1.0
+
 ## 快速開始
 
 ```python
