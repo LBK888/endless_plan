@@ -4,7 +4,6 @@ Ocean Probe Challenge core engine.
 Public API for students:
     game_ocean(level=None, move=None, pic=False)
     print_view(state)
-    print_full_map(state)
 
 Design goals:
 - Colab friendly
@@ -17,16 +16,28 @@ from __future__ import annotations
 
 import math
 import random
+import sys
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 Coord = Tuple[int, int]
 
+# Teachers can change this value before releasing a contest set.
+# Every formal level is generated deterministically from this seed plus the
+# level number, so changing it creates a fresh series of unseen maps.
+GAME_SEED = 1000003
+LEVEL_SEED_STEP = 7919
+CURRENT_SEED_OFFSET = 424242
+
+_MODULE_DIR = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+_ASSET_DIR = _MODULE_DIR / "assets"
+
 DIRECTIONS: Dict[str, Coord] = {
-    "UP": (-1, 0),
-    "DOWN": (1, 0),
-    "LEFT": (0, -1),
-    "RIGHT": (0, 1),
+    "UP": (0, -1),
+    "DOWN": (0, 1),
+    "LEFT": (-1, 0),
+    "RIGHT": (1, 0),
     "STILL": (0, 0),
 }
 
@@ -40,15 +51,28 @@ SIMILAR = {
 }
 
 ASSET_FILES = {
-    ".": "assets/ocean.png",
-    "B": "assets/base.png",
-    "S": "assets/supply.png",
-    "R": "assets/reef.png",
-    "t": "assets/small_treasure.png",
-    "T": "assets/big_treasure.png",
-    "A": "assets/ship.png",
-    "?": "assets/unknown.png",
-    "#": "assets/unknown.png",
+    ".": _ASSET_DIR / "ocean.png",
+    "B": _ASSET_DIR / "base.png",
+    "S": _ASSET_DIR / "supply.png",
+    "R": _ASSET_DIR / "reef.png",
+    "t": _ASSET_DIR / "treasure_s.png",
+    "T": _ASSET_DIR / "treasure_l.png",
+    "?": _ASSET_DIR / "mist.png",
+    "#": _ASSET_DIR / "mist.png",
+    "A": _ASSET_DIR / "ship_right.png",
+}
+
+SHIP_ASSET_FILES = {
+    "UP": _ASSET_DIR / "ship_up.png",
+    "DOWN": _ASSET_DIR / "ship_down.png",
+    "LEFT": _ASSET_DIR / "ship_left.png",
+    "RIGHT": _ASSET_DIR / "ship_right.png",
+}
+
+WALL_ASSET_FILES = {
+    "top": _ASSET_DIR / "wall_top.png",
+    "left": _ASSET_DIR / "wall_left.png",
+    "corner": _ASSET_DIR / "wall_corner.png",
 }
 
 
@@ -57,8 +81,8 @@ def manhattan(a: Coord, b: Coord) -> int:
 
 
 def inside(pos: Coord, rows: int, cols: int) -> bool:
-    r, c = pos
-    return 0 <= r < rows and 0 <= c < cols
+    x, y = pos
+    return 0 <= x < cols and 0 <= y < rows
 
 
 def add_pos(a: Coord, b: Coord) -> Coord:
@@ -108,6 +132,9 @@ class OceanGameState:
     level_number: int = 0
     level: Optional[OceanLevel] = None
     position: Coord = (0, 0)
+    previous_position: Optional[Coord] = None
+    last_move: Optional[str] = None
+    last_heading: Optional[str] = None
     steps_used: int = 0
     remaining_steps: int = 0
     fuel: int = 25
@@ -136,7 +163,7 @@ def ocean_config_for_level(level: int) -> OceanLevelConfig:
 
     # Original rule says vision +1 every 93 levels. For centered square vision,
     # this engine uses odd dimensions: 3x3, 5x5, 7x7...
-    view_size = 3 + 2 * ((level - 1) // 93)
+    view_size = min(7, 3 + 2 * ((level - 1) // 93))
 
     area = size * size
     return OceanLevelConfig(
@@ -174,26 +201,25 @@ def generate_current_sequence(seed: int, length: int) -> List[str]:
 def make_demo_level(level: int) -> OceanLevel:
     if level == -1:
         cfg = OceanLevelConfig(-1, rows=1, cols=5, max_steps=20, view_size=3, fuel_capacity=25, big_treasure_count=1)
-        return OceanLevel(cfg, base=(0, 0), supplies=set(), reefs=set(), small_treasures=set(), big_treasures={(0, 4)}, current_sequence=["0"] * 50)
+        return OceanLevel(cfg, base=(0, 0), supplies=set(), reefs=set(), small_treasures=set(), big_treasures={(4, 0)}, current_sequence=["0"] * 50)
 
     if level == -2:
         cfg = OceanLevelConfig(-2, rows=3, cols=3, max_steps=20, view_size=3, fuel_capacity=25, supply_count=1, reef_count=1, small_treasure_count=1)
-        return OceanLevel(cfg, base=(0, 0), supplies={(2, 0)}, reefs={(1, 1)}, small_treasures={(0, 2)}, big_treasures=set(), current_sequence=["RIGHT", "RIGHT", "0", "LEFT", "0"] * 20)
+        return OceanLevel(cfg, base=(0, 0), supplies={(0, 2)}, reefs={(1, 1)}, small_treasures={(2, 0)}, big_treasures=set(), current_sequence=["RIGHT", "RIGHT", "0", "LEFT", "0"] * 20)
 
     if level == -3:
         cfg = OceanLevelConfig(-3, rows=5, cols=5, max_steps=36, view_size=3, fuel_capacity=25, supply_count=1, reef_count=3, small_treasure_count=1, big_treasure_count=1)
-        return OceanLevel(cfg, base=(0, 0), supplies={(4, 0)}, reefs={(1, 2), (2, 2), (3, 3)}, small_treasures={(0, 4)}, big_treasures={(4, 4)}, current_sequence=["RIGHT", "RIGHT", "DOWN", "0", "LEFT", "UP"] * 20)
+        return OceanLevel(cfg, base=(0, 0), supplies={(0, 4)}, reefs={(2, 1), (2, 2), (3, 3)}, small_treasures={(4, 0)}, big_treasures={(4, 4)}, current_sequence=["RIGHT", "RIGHT", "DOWN", "0", "LEFT", "UP"] * 20)
 
     raise ValueError("Demo levels are -1, -2, and -3 only.")
 
 
 def all_cells(rows: int, cols: int) -> List[Coord]:
-    return [(r, c) for r in range(rows) for c in range(cols)]
+    return [(x, y) for y in range(rows) for x in range(cols)]
 
 
-def choose_base(rows: int, cols: int) -> Coord:
-    # Upper-left base is simple for beginner reasoning.
-    return (0, 0)
+def choose_base(rng: random.Random, rows: int, cols: int) -> Coord:
+    return (rng.randrange(cols), rng.randrange(rows))
 
 
 def has_too_many_adjacent_reefs(pos: Coord, reefs: Set[Coord]) -> bool:
@@ -249,6 +275,15 @@ def place_reefs(rng: random.Random, rows: int, cols: int, count: int, blocked: S
     return reefs
 
 
+def base_safe_zone(base: Coord, rows: int, cols: int) -> Set[Coord]:
+    zone = {base}
+    for move in ["UP", "DOWN", "LEFT", "RIGHT"]:
+        pos = add_pos(base, DIRECTIONS[move])
+        if inside(pos, rows, cols):
+            zone.add(pos)
+    return zone
+
+
 def place_treasures(rng: random.Random, rows: int, cols: int, base: Coord, supplies: Set[Coord], reefs: Set[Coord], small_count: int, big_count: int) -> Tuple[Set[Coord], Set[Coord]]:
     anchors = {base} | set(supplies)
     blocked = {base} | set(supplies) | set(reefs)
@@ -281,23 +316,22 @@ def place_treasures(rng: random.Random, rows: int, cols: int, base: Coord, suppl
 
 def make_ocean_level(level: int) -> OceanLevel:
     cfg = ocean_config_for_level(level)
-    base_seed = 1000003 + level * 7919
+    base_seed = GAME_SEED + level * LEVEL_SEED_STEP
     rng = random.Random(base_seed)
-    base = choose_base(cfg.rows, cfg.cols)
+    base = choose_base(rng, cfg.rows, cfg.cols)
     blocked: Set[Coord] = {base}
 
     supplies = place_supplies(rng, cfg.rows, cfg.cols, base, cfg.supply_count, blocked)
     blocked |= supplies
-    reefs = place_reefs(rng, cfg.rows, cfg.cols, cfg.reef_count, blocked)
+    reef_blocked = blocked | base_safe_zone(base, cfg.rows, cfg.cols)
+    reefs = place_reefs(rng, cfg.rows, cfg.cols, cfg.reef_count, reef_blocked)
     small, big = place_treasures(rng, cfg.rows, cfg.cols, base, supplies, reefs, cfg.small_treasure_count, cfg.big_treasure_count)
-    current_seq = generate_current_sequence(base_seed + 424242, cfg.max_steps + 10)
+    current_seq = generate_current_sequence(base_seed + CURRENT_SEED_OFFSET, cfg.max_steps + 10)
 
     return OceanLevel(cfg, base, supplies, reefs, small, big, current_seq)
 
 
-def cell_symbol(level: OceanLevel, pos: Coord, state: OceanGameState) -> str:
-    if pos == state.position:
-        return "A"
+def terrain_symbol(level: OceanLevel, pos: Coord, state: OceanGameState) -> str:
     if pos == level.base:
         return "B"
     if pos in level.supplies:
@@ -311,39 +345,73 @@ def cell_symbol(level: OceanLevel, pos: Coord, state: OceanGameState) -> str:
     return "."
 
 
+def cell_symbol(level: OceanLevel, pos: Coord, state: OceanGameState) -> str:
+    if pos == state.position:
+        return "A"
+    return terrain_symbol(level, pos, state)
+
+
 def visible_grid(level: OceanLevel, state: OceanGameState) -> List[List[str]]:
     n = level.config.view_size
     radius = n // 2
-    pr, pc = state.position
+    px, py = state.position
     out: List[List[str]] = []
-    for dr in range(-radius, radius + 1):
+    for dy in range(-radius, radius + 1):
         row: List[str] = []
-        for dc in range(-radius, radius + 1):
-            p = (pr + dr, pc + dc)
+        for dx in range(-radius, radius + 1):
+            p = (px + dx, py + dy)
             row.append(cell_symbol(level, p, state) if inside(p, level.config.rows, level.config.cols) else "#")
         out.append(row)
     return out
 
 
 def full_map_for_debug(level: OceanLevel, state: OceanGameState) -> List[List[str]]:
-    return [[cell_symbol(level, (r, c), state) for c in range(level.config.cols)] for r in range(level.config.rows)]
+    return [[cell_symbol(level, (x, y), state) for x in range(level.config.cols)] for y in range(level.config.rows)]
+
+
+def ship_heading(level: OceanLevel, state: OceanGameState) -> str:
+    if state.last_heading in SHIP_ASSET_FILES:
+        return state.last_heading
+    current = current_forecast(level, state)[0]
+    return current if current in SHIP_ASSET_FILES else "RIGHT"
+
+
+def visible_positions(level: OceanLevel, state: OceanGameState) -> Set[Coord]:
+    radius = level.config.view_size // 2
+    px, py = state.position
+    return {
+        (px + dx, py + dy)
+        for dy in range(-radius, radius + 1)
+        for dx in range(-radius, radius + 1)
+        if inside((px + dx, py + dy), level.config.rows, level.config.cols)
+    }
 
 
 def render_image(level: OceanLevel, state: OceanGameState):
+    return render_map_image(level, state, reveal_all=False)
+
+
+def render_map_image(level: OceanLevel, state: OceanGameState, reveal_all: bool = False):
     try:
         from PIL import Image, ImageDraw
     except Exception:
         return None
 
     tile_size = 64
-    img = Image.new("RGBA", (level.config.cols * tile_size, level.config.rows * tile_size), (255, 255, 255, 0))
+    gap = 1
+    rows = level.config.rows + 2
+    cols = level.config.cols + 2
+    width = cols * tile_size + (cols - 1) * gap
+    height = rows * tile_size + (rows - 1) * gap
+    img = Image.new("RGBA", (width, height), (40, 43, 48, 255))
     cache: Dict[str, Any] = {}
+    visible = visible_positions(level, state)
 
     def fallback_tile(symbol: str):
         colors = {
             ".": (56, 160, 210, 255), "B": (70, 200, 90, 255), "S": (90, 225, 225, 255),
             "R": (85, 85, 85, 255), "t": (255, 220, 70, 255), "T": (255, 145, 40, 255),
-            "A": (245, 245, 245, 255), "?": (20, 20, 60, 180), "#": (20, 20, 60, 180),
+            "mist": (20, 20, 60, 255), "wall": (72, 72, 72, 255), "ship": (245, 245, 245, 255),
         }
         tile = Image.new("RGBA", (tile_size, tile_size), colors.get(symbol, (180, 180, 180, 255)))
         draw = ImageDraw.Draw(tile)
@@ -351,25 +419,64 @@ def render_image(level: OceanLevel, state: OceanGameState):
         draw.text((tile_size // 2 - 5, tile_size // 2 - 8), symbol, fill=(0, 0, 0, 255))
         return tile
 
-    def tile_for(symbol: str):
-        if symbol in cache:
-            return cache[symbol]
-        path = ASSET_FILES.get(symbol)
+    def image_for(key: str, path: Optional[Path], rotation: int = 0):
+        cache_key = (key, rotation)
+        if cache_key in cache:
+            return cache[cache_key]
         tile = None
         if path:
             try:
                 tile = Image.open(path).convert("RGBA").resize((tile_size, tile_size))
+                if rotation:
+                    tile = tile.rotate(rotation, expand=False)
             except Exception:
                 tile = None
         if tile is None:
-            tile = fallback_tile(symbol)
-        cache[symbol] = tile
+            tile = fallback_tile(key)
+        cache[cache_key] = tile
         return tile
 
-    for r in range(level.config.rows):
-        for c in range(level.config.cols):
-            sym = cell_symbol(level, (r, c), state)
-            img.alpha_composite(tile_for(sym), (c * tile_size, r * tile_size))
+    def wall_tile(frame_r: int, frame_c: int):
+        last_r = rows - 1
+        last_c = cols - 1
+        if frame_r == 0 and frame_c == 0:
+            return image_for("wall", WALL_ASSET_FILES["corner"], 0)
+        if frame_r == 0 and frame_c == last_c:
+            return image_for("wall", WALL_ASSET_FILES["corner"], 270)
+        if frame_r == last_r and frame_c == last_c:
+            return image_for("wall", WALL_ASSET_FILES["corner"], 180)
+        if frame_r == last_r and frame_c == 0:
+            return image_for("wall", WALL_ASSET_FILES["corner"], 90)
+        if frame_r == 0:
+            return image_for("wall", WALL_ASSET_FILES["top"], 0)
+        if frame_r == last_r:
+            return image_for("wall", WALL_ASSET_FILES["top"], 180)
+        if frame_c == 0:
+            return image_for("wall", WALL_ASSET_FILES["left"], 0)
+        return image_for("wall", WALL_ASSET_FILES["left"], 180)
+
+    def tile_origin(frame_r: int, frame_c: int) -> Coord:
+        return (frame_c * (tile_size + gap), frame_r * (tile_size + gap))
+
+    for frame_r in range(rows):
+        for frame_c in range(cols):
+            x, y = tile_origin(frame_r, frame_c)
+            if frame_r in {0, rows - 1} or frame_c in {0, cols - 1}:
+                img.alpha_composite(wall_tile(frame_r, frame_c), (x, y))
+                continue
+
+            pos = (frame_c - 1, frame_r - 1)
+            if reveal_all or pos in visible:
+                sym = terrain_symbol(level, pos, state)
+                tile = image_for(sym, ASSET_FILES.get(sym))
+            else:
+                tile = image_for("mist", ASSET_FILES.get("?"), random.choice([0, 90, 180, 270]))
+            img.alpha_composite(tile, (x, y))
+
+    ship_x_pos, ship_y_pos = state.position
+    ship_x, ship_y = tile_origin(ship_y_pos + 1, ship_x_pos + 1)
+    ship = image_for("ship", SHIP_ASSET_FILES.get(ship_heading(level, state)))
+    img.alpha_composite(ship, (ship_x, ship_y))
     return img
 
 
@@ -393,6 +500,9 @@ def ocean_state_dict(pic: bool = False) -> Dict[str, Any]:
         "total_score": state.total_score,
         "passed_levels": state.passed_levels,
         "position": state.position,
+        "previous_position": state.previous_position,
+        "last_move": state.last_move,
+        "ship_heading": ship_heading(level, state),
         "base": level.base,
         "supplies": sorted(level.supplies),
         "view": visible_grid(level, state),
@@ -409,10 +519,6 @@ def ocean_state_dict(pic: bool = False) -> Dict[str, Any]:
         "current_forecast": current_forecast(level, state),
         "map_size": (level.config.rows, level.config.cols),
         "view_size": level.config.view_size,
-        "remaining_small_treasures": sorted(level.small_treasures - state.collected_small),
-        "remaining_big_treasures": sorted(level.big_treasures - state.collected_big),
-        # Teacher/demo helper. In a stricter contest, remove this from returned dict.
-        "full_map_debug": full_map_for_debug(level, state),
     }
     if pic:
         result["pic"] = render_image(level, state)
@@ -532,10 +638,16 @@ def step_ocean(move: str) -> None:
     if move != "STILL":
         if not inside(new_pos, level.config.rows, level.config.cols):
             state.status = "end"
-            state.message = "The ship sailed out of the map. Game ended."
+            state.last_move = move
+            if move in SHIP_ASSET_FILES:
+                state.last_heading = move
+            state.message = "The ship hit the wall. Game ended."
             return
         if new_pos in level.reefs:
             state.status = "end"
+            state.last_move = move
+            if move in SHIP_ASSET_FILES:
+                state.last_heading = move
             state.message = "The ship intentionally sailed into a reef. Game ended."
             return
 
@@ -547,6 +659,10 @@ def step_ocean(move: str) -> None:
         state.message = "Fuel ran out. Game ended."
         return
 
+    state.previous_position = state.position
+    state.last_move = move
+    if move in SHIP_ASSET_FILES:
+        state.last_heading = move
     state.position = new_pos
     state.visited.add(new_pos)
     state.message = f"Moved {move}. Current={current}, fuel_cost={cost}."
@@ -568,7 +684,7 @@ def game_ocean(level: Optional[int] = None, move: Optional[str] = None, pic: boo
         Start demo level.
 
     game_ocean(level=10)
-        Teacher/debug use: start formal level 10 directly.
+        Student version ignores positive level shortcuts and starts level 1.
 
     game_ocean(move="RIGHT")
         Make one move in current game. During active gameplay, positive level inputs are ignored.
@@ -581,7 +697,7 @@ def game_ocean(level: Optional[int] = None, move: Optional[str] = None, pic: boo
             initialize_ocean_level(1, keep_total_score=False)
             return ocean_state_dict(pic=pic)
         if isinstance(level, int) and level >= 1:
-            initialize_ocean_level(level, keep_total_score=False)
+            initialize_ocean_level(1, keep_total_score=False)
             return ocean_state_dict(pic=pic)
 
     if _STATE.level is None or _STATE.mode != "ocean":
@@ -601,10 +717,4 @@ def print_view(state: Dict[str, Any]) -> None:
     for row in state.get("view", []):
         print(" ".join(row))
     print("Message:", state.get("message"))
-    print()
-
-
-def print_full_map(state: Dict[str, Any]) -> None:
-    for row in state.get("full_map_debug", []):
-        print(" ".join(row))
     print()

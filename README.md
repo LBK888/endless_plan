@@ -7,7 +7,7 @@
 ## 快速開始
 
 ```python
-from ocean_games import game_ocean, print_view, print_full_map
+from ocean_games import game_ocean, print_view
 
 state = game_ocean()          # 從第 1 關重新開始
 state = game_ocean(level=-1)  # Demo -1
@@ -27,7 +27,7 @@ game_ocean(level=None, move=None, pic=False)
 |---|---|
 | `level=None` | `game_ocean()` 代表從第 1 關重新開始 |
 | `level=-1,-2,-3` | 三個內建教學 demo 關卡 |
-| `level>=1` | 教師除錯用，可直接開始指定正式關卡 |
+| `level>=1` | 學生版會忽略指定正式關卡，統一從第 1 關開始 |
 | `move="UP"` | 執行一步移動 |
 | `pic=True` | 回傳 PIL 圖片在 `state["pic"]` |
 
